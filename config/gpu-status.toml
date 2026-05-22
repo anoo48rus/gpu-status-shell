@@ -1,0 +1,6 @@
+# Thresholds are in MiB and degrees Celsius.
+mem_warn_mb = 6144
+mem_crit_mb = 7680
+temp_warn_c = 75
+temp_crit_c = 88
+interval_s = 5
