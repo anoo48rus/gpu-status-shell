@@ -1,0 +1,115 @@
+#!/usr/bin/env bash
+set -o pipefail
+
+script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+# shellcheck source=../lib/gpu.sh
+source "$script_dir/../lib/gpu.sh"
+
+usage() {
+  cat <<'USAGE'
+usage: gpu-status [-c path] [-r path] [-j] [-q]
+  -c, --config path     TOML file with threshold values
+  -r, --sysfs-root path sysfs root to inspect (default /sys)
+  -j, --json            print one JSON object
+  -q, --quiet           suppress text output
+  -h, --help            show this help
+USAGE
+}
+
+config_path=$GPU_DEFAULT_CONFIG
+sysfs_root=/sys
+json=0
+quiet=0
+
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    -c|--config)
+      if [ "$#" -lt 2 ]; then
+        printf 'gpu-status: %s needs a path\n' "$1" >&2
+        exit 3
+      fi
+      config_path=$2
+      shift 2
+      ;;
+    -r|--sysfs-root)
+      if [ "$#" -lt 2 ]; then
+        printf 'gpu-status: %s needs a path\n' "$1" >&2
+        exit 3
+      fi
+      sysfs_root=$2
+      shift 2
+      ;;
+    -j|--json)
+      json=1
+      shift
+      ;;
+    -q|--quiet)
+      quiet=1
+      shift
+      ;;
+    -h|--help)
+      usage
+      exit 0
+      ;;
+    *)
+      printf 'gpu-status: unknown argument: %s\n' "$1" >&2
+      usage >&2
+      exit 3
+      ;;
+  esac
+done
+
+gpu_load_config "$config_path"
+gpu_detect_sysfs "$sysfs_root"
+
+if [ -z "$GPU_MEM_USED_PATH" ] || [ -z "$GPU_MEM_TOTAL_PATH" ]; then
+  printf 'gpu-status: no GPU memory node under %s\n' "$sysfs_root" >&2
+  exit 3
+fi
+
+if ! used_bytes=$(gpu_read_uint "$GPU_MEM_USED_PATH"); then
+  printf 'gpu-status: cannot read memory usage under %s\n' "$sysfs_root" >&2
+  exit 3
+fi
+if ! total_bytes=$(gpu_read_uint "$GPU_MEM_TOTAL_PATH"); then
+  printf 'gpu-status: cannot read memory total under %s\n' "$sysfs_root" >&2
+  exit 3
+fi
+
+used_mb=$((used_bytes / 1048576))
+total_mb=$((total_bytes / 1048576))
+memory_percent=0
+if [ "$total_mb" -gt 0 ]; then
+  memory_percent=$((used_mb * 100 / total_mb))
+fi
+
+temp_c=''
+if [ -n "$GPU_TEMP_INPUT_PATH" ]; then
+  temp_raw=$(gpu_read_uint "$GPU_TEMP_INPUT_PATH" 2>/dev/null || true)
+  if [ -n "$temp_raw" ]; then
+    temp_c=$((temp_raw / 1000))
+  fi
+fi
+
+status=$(gpu_classify "$used_mb" "$total_mb" "$temp_c")
+
+if [ "$json" -eq 1 ]; then
+  if [ -n "$temp_c" ]; then
+    temp_json=$temp_c
+  else
+    temp_json=null
+  fi
+  printf '{"memory_used_mb":%s,"memory_total_mb":%s,"memory_percent":%s,"temperature_c":%s,"status":"%s"}\n' "$used_mb" "$total_mb" "$memory_percent" "$temp_json" "$status"
+elif [ "$quiet" -eq 0 ]; then
+  if [ -n "$temp_c" ]; then
+    printf 'gpu-status: %s/%s MiB (%s%%), %s C, status=%s\n' "$used_mb" "$total_mb" "$memory_percent" "$temp_c" "$status"
+  else
+    printf 'gpu-status: %s/%s MiB (%s%%), temp unavailable, status=%s\n' "$used_mb" "$total_mb" "$memory_percent" "$status"
+  fi
+fi
+
+case "$status" in
+  crit) exit 2 ;;
+  warn) exit 1 ;;
+  *) exit 0 ;;
+esac
