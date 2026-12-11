@@ -14,6 +14,11 @@ The probe follows the Linux DRM sysfs layout rather than vendor libraries.
 - Millidegrees Celsius are divided by 1000.
 - A missing temperature node is reported as unavailable and does not affect status.
 
+## Kernel variation
+
+Some drivers expose only `mem_info_gtt_used` or omit the VRAM nodes. The entry
+point treats a missing memory node as exit code 3 rather than guessing.
+
 ## Threshold semantics
 
 - Memory thresholds use MiB, not percentage.
